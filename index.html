@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Bike GPS Tracker</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+    }
+    #map {
+      height: 70vh;
+      width: 100%;
+    }
+    #controls {
+      padding: 10px;
+      background: #f5f5f5;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+    }
+    button {
+      padding: 10px 20px;
+      font-size: 16px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    #startBtn { background: #28a745; color: white; }
+    #stopBtn { background: #dc3545; color: white; }
+    #stats {
+      font-size: 18px;
+      font-weight: bold;
+    }
+    #history {
+      padding: 10px;
+      background: #fff;
+    }
+    .trip {
+      padding: 8px;
+      margin: 5px 0;
+      background: #eee;
+      cursor: pointer;
+      border-radius: 5px;
+    }
+  </style>
+  <!-- Google Maps JS API (only JS Maps needed for now) -->
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAlkZM3axOglevuoMBc6eGJCd1_EzML_2A"></script>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="controls">
+    <button id="startBtn">Start Tracking</button>
+    <button id="stopBtn" disabled>Stop Tracking</button>
+    <div id="stats">Distance: 0.00 km</div>
+  </div>
+  <div id="history">
+    <h3>Trip History</h3>
+    <div id="tripList"></div>
+  </div>
+
+  <script>
+    let map, marker, pathPolyline;
+    let path = [];
+    let totalDistance = 0;
+    let watchId = null;
+    let isTracking = false;
+
+    function initMap() {
+      const defaultLoc = { lat: 20.5937, lng: 78.9629 }; // India
+      map = new google.maps.Map(document.getElementById("map"), {
+        zoom: 15,
+        center: defaultLoc,
+      });
+
+      marker = new google.maps.Marker({
+        position: defaultLoc,
+        map: map,
+        title: "You are here!",
+      });
+
+      pathPolyline = new google.maps.Polyline({
+        path: path,
+        geodesic: true,
+        strokeColor: "#FF0000",
+        strokeOpacity: 1.0,
+        strokeWeight: 4,
+        map: map,
+      });
+
+      loadHistory();
+    }
+
+    function startTracking() {
+      if (navigator.geolocation) {
+        isTracking = true;
+        path = [];
+        totalDistance = 0;
+        document.getElementById("stats").innerText = "Distance: 0.00 km";
+        pathPolyline.setPath(path);
+
+        watchId = navigator.geolocation.watchPosition(
+          (position) => {
+            const pos = {
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+            };
+
+            marker.setPosition(pos);
+            map.setCenter(pos);
+
+            if (isTracking) {
+              path.push(pos);
+              pathPolyline.setPath(path);
+
+              if (path.length > 1) {
+                const prev = path[path.length - 2];
+                const d = haversineDistance(prev, pos);
+                totalDistance += d;
+                document.getElementById("stats").innerText =
+                  "Distance: " + totalDistance.toFixed(2) + " km";
+              }
+            }
+          },
+          (error) => console.error("Error:", error),
+          { enableHighAccuracy: true, maximumAge: 0 }
+        );
+
+        document.getElementById("startBtn").disabled = true;
+        document.getElementById("stopBtn").disabled = false;
+      } else {
+        alert("Geolocation not supported by this browser.");
+      }
+    }
+
+    function stopTracking() {
+      isTracking = false;
+      if (watchId) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+
+      if (path.length > 1) {
+        const trip = {
+          date: new Date().toLocaleString(),
+          distance: totalDistance.toFixed(2),
+          route: path,
+        };
+        let trips = JSON.parse(localStorage.getItem("trips")) || [];
+        trips.push(trip);
+        localStorage.setItem("trips", JSON.stringify(trips));
+        loadHistory();
+      }
+
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("stopBtn").disabled = true;
+    }
+
+    function loadHistory() {
+      let trips = JSON.parse(localStorage.getItem("trips")) || [];
+      const tripList = document.getElementById("tripList");
+      tripList.innerHTML = "";
+
+      trips.forEach((trip) => {
+        const div = document.createElement("div");
+        div.className = "trip";
+        div.innerText = `${trip.date} - ${trip.distance} km`;
+        div.onclick = () => showTrip(trip);
+        tripList.appendChild(div);
+      });
+    }
+
+    function showTrip(trip) {
+      const tripPath = new google.maps.Polyline({
+        path: trip.route,
+        geodesic: true,
+        strokeColor: "#0000FF",
+        strokeOpacity: 1.0,
+        strokeWeight: 4,
+        map: map,
+      });
+      map.fitBounds(getBounds(trip.route));
+    }
+
+    function getBounds(coords) {
+      let bounds = new google.maps.LatLngBounds();
+      coords.forEach((c) => bounds.extend(c));
+      return bounds;
+    }
+
+    function haversineDistance(coord1, coord2) {
+      const R = 6371;
+      const dLat = toRad(coord2.lat - coord1.lat);
+      const dLon = toRad(coord2.lng - coord1.lng);
+      const lat1 = toRad(coord1.lat);
+      const lat2 = toRad(coord2.lat);
+
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.sin(dLon / 2) ** 2 * Math.cos(lat1) * Math.cos(lat2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function toRad(value) {
+      return (value * Math.PI) / 180;
+    }
+
+    window.onload = () => {
+      initMap();
+      document.getElementById("startBtn").onclick = startTracking;
+      document.getElementById("stopBtn").onclick = stopTracking;
+    };
+  </script>
+</body>
+</html>
